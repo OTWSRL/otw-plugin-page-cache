@@ -33,6 +33,9 @@ const PARTIAL = [
   'range',
 ]
 
+/** Headers that say who is asking: never sent with a request whose answer is kept for all. */
+const PERSONAL = ['cookie', 'authorization', 'proxy-authorization']
+
 const rulesByKernel = new WeakMap<Kernel, Rules>()
 
 /** The rules of a kernel, worked out once for it: a changed setting boots another. */
@@ -78,11 +81,15 @@ function answer(
   return new Response(request.method === 'HEAD' ? null : page.body, { status: 200, headers })
 }
 
-/** Asks the site itself for the page, as this visitor would have, and stores what may be stored. */
+/** Asks the site itself for the page, as nobody in particular, and stores what may be stored. */
 async function fill(request: Request, url: URL, key: string, rules: Rules, now: number) {
   const headers = new Headers(request.headers)
   for (const name of HOP) headers.delete(name)
   for (const name of PARTIAL) headers.delete(name)
+  // The page is stored for everyone, so the site is asked for it as nobody. A cookie counted as
+  // harmless still names its visitor: a page or a slot that read it (a cart's count, a theme)
+  // would put that one visitor's own into what every other visitor gets.
+  for (const name of PERSONAL) headers.delete(name)
   headers.set(INTERNAL, '1')
   // The site sees the address the visitor used, whatever address this request goes to.
   headers.set('host', url.host)

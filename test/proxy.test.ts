@@ -101,6 +101,27 @@ describe('the page cache’s proxy', () => {
     expect(pageStore().stats()).toMatchObject({ bypassed: 6, pages: 1 })
   })
 
+  it('asks the site for a page as nobody: what it stores for everyone carries no one’s cookies', async () => {
+    // A cookie the site calls harmless still names its visitor. A slot or a page that read it
+    // would put that visitor's own (a cart's count, a theme) into the page everyone gets.
+    await boot({ 'page-cache.ignore_cookies': 'theme cart_*' })
+    render = (request) => html(`<p>cookie: ${request.headers.get('cookie') ?? 'none'}</p>`)
+    const first = await get('/', {
+      cookie: 'theme=dark; cart_token=secret; _ga=GA1.2.3',
+      'accept-language': 'en',
+    })
+    expect(first?.headers.get('x-page-cache')).toBe('MISS')
+    expect(asked[0]!.headers.get('cookie')).toBeNull()
+    expect(asked[0]!.headers.get('authorization')).toBeNull()
+    // What isn't the visitor's own still reaches the site.
+    expect(asked[0]!.headers.get('accept-language')).toBe('en')
+    expect(await first!.text()).toBe('<p>cookie: none</p>')
+    // And the next visitor gets that page, not the first one's.
+    const second = await get('/', { cookie: 'theme=light' })
+    expect(second?.headers.get('x-page-cache')).toBe('HIT')
+    expect(await second!.text()).toBe('<p>cookie: none</p>')
+  })
+
   it('goes by the settings: excluded paths, ignored cookies, how long a page is kept', async () => {
     await boot({
       'page-cache.exclude': '/cart /checkout*',
