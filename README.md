@@ -20,7 +20,7 @@ Measured on a site with 1,500 posts (production build, embedded database):
 npx cms plugin add @otwdesign/plugin-page-cache
 ```
 
-or from the admin, **Plugins › Add Plugin**. It needs OTW CMS 1.14 or later. Activate **Page
+or from the admin, **Plugins › Add Plugin**. It needs OTW CMS 1.15 or later. Activate **Page
 Cache** on the Plugins screen. `cms generate` (which `dev` and `build` run) then writes the
 site's `src/proxy.ts`, where the cache answers; a site with a `proxy.ts` of its own adds the
 plugin's to it:
@@ -104,18 +104,20 @@ export default definePlugin({
 })
 ```
 
-`cms.services.get('pageCache').purge()` forgets every page. To forget only the pages that show
-what changed, name it as the page did, once the change is saved:
+To forget only the pages that show what changed, name it as the page did. The CMS tells the
+cache once the change is saved, and never for one that was undone, so your plugin doesn't need
+this one to be installed:
 
 ```ts
-// In the page's loader:
+// In the page's loader (or a content template's `tags`):
 context.tag(`shop.product:${product.id}`)
 
 // Where the product changes:
-await cms.afterCommit(() =>
-  cms.services.get('pageCache').purge({ tags: [`shop.product:${product.id}`] }),
-)
+await cms.routes.changed(`shop.product:${product.id}`)
 ```
+
+`cms.services.get('pageCache').purge()` forgets every page, and `purge({ tags })` the pages
+that show those things, at once.
 
 A page that is its visitor's own calls `context.personal()` in its loader and is never stored.
 

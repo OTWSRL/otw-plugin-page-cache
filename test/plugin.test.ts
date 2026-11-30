@@ -108,6 +108,52 @@ describe('the page cache plugin', () => {
     expect([still.one(), still.two(), still.shop()]).toEqual([false, false, false])
   })
 
+  it('forgets the pages a plugin says its own data changed, once that change is saved', async () => {
+    let cms: PluginContext | undefined
+    const shop = definePlugin({
+      id: 'shop',
+      version: '1.0.0',
+      name: 'Shop',
+      setup: (context) => void (cms = context),
+    })
+    site = await createTestKernel({ plugins: [pageCache, shop] })
+    const keep = (key: string, tags?: string[]) => {
+      pageStore().set(key, { ...page(), tags })
+      return () => pageStore().get(key, 0) !== undefined
+    }
+    const pages = () => ({
+      chair: keep('/product/chair', ['entry:1', 'shop.product:1']),
+      desk: keep('/product/desk', ['entry:2', 'shop.product:2']),
+      listing: keep('/shop', ['type:shop.product', 'shop.listings']),
+      post: keep('/news', ['entry:9']),
+      plain: keep('/plain'),
+    })
+    let still = pages()
+    await cms!.routes.changed('shop.product:1', 'shop.listings')
+    expect({
+      chair: still.chair(),
+      desk: still.desk(),
+      listing: still.listing(),
+      post: still.post(),
+      plain: still.plain(),
+    }).toEqual({ chair: false, desk: true, listing: false, post: true, plain: false })
+
+    // Inside a change that's undone, nothing is forgotten; inside one that's kept, afterwards.
+    still = pages()
+    await expect(
+      cms!.transaction(async () => {
+        await cms!.routes.changed('shop.product:2')
+        throw new Error('undone')
+      }),
+    ).rejects.toThrow('undone')
+    expect(still.desk()).toBe(true)
+    await cms!.transaction(async () => {
+      await cms!.routes.changed('shop.product:2')
+      expect(still.desk()).toBe(true)
+    })
+    expect([still.desk(), still.chair()]).toEqual([false, true])
+  })
+
   it('forgets once the change is saved, and not at all if it’s undone', async () => {
     let cms: PluginContext | undefined
     const probe = definePlugin({

@@ -82,7 +82,7 @@ export default definePlugin({
   description:
     'Serves pages to visitors who aren’t signed in from memory, without rendering them again.',
   icon: 'chart',
-  requires: { core: '^1.14.0' },
+  requires: { core: '^1.15.0' },
   settings: {
     'page-cache.enabled': {
       type: 'boolean',
@@ -188,5 +188,9 @@ export default definePlugin({
     })
     cms.hooks.addAction('media.updated', () => purgeSoon())
     cms.hooks.addAction('media.deleted', () => purgeSoon())
+    // What a plugin keeps in tables of its own and said has changed (a price, a stock count),
+    // with `cms.routes.changed()`. It's heard once that change is saved, so the pages go at
+    // once: the ones that named those tags, and the ones that never said what they show.
+    cms.hooks.addAction('pages.changed', ({ tags }) => purge({ tags }))
   },
 })
