@@ -57,15 +57,29 @@ const under = (prefix: string, path: string) => path === prefix || path.startsWi
 const trimmed = (path: string) => (path.length > 1 ? path.replace(/\/+$/, '') : path)
 
 /**
- * What a page is stored under: its path and its query, without the parameters that only say
- * where the visitor came from, and with the rest in order, so `?b=2&a=1` and `?a=1&b=2&utm_source=x`
- * are the same page.
+ * The longest address a page is stored under. Anyone can make addresses up, and each one stored
+ * is kept in memory beside its page: a longer one goes to the site.
  */
-export function cacheKey(url: URL): string {
+export const MAX_KEY = 2048
+
+/**
+ * What a page is stored under: the host it was asked on, its path and its query, without the
+ * parameters that only say where the visitor came from, and with the rest in order, so `?b=2&a=1`
+ * and `?a=1&b=2&utm_source=x` are the same page.
+ *
+ * The host is part of it because a page may print it, and anyone can name a host of their own in
+ * a request: a page rendered for a made-up host is kept for that host, and reaches nobody else.
+ * Behind a reverse proxy the host arrives in `X-Forwarded-Host` and `-Proto`, so they count too.
+ */
+export function cacheKey(url: URL, headers?: Headers): string {
   const kept = [...url.searchParams].filter(([name]) => !TRACKING.test(name))
   kept.sort(([a, x], [b, y]) => (a === b ? (x < y ? -1 : x > y ? 1 : 0) : a < b ? -1 : 1))
   const query = new URLSearchParams(kept).toString()
-  return `${trimmed(url.pathname)}${query ? `?${query}` : ''}`
+  const forwarded = [headers?.get('x-forwarded-proto'), headers?.get('x-forwarded-host')]
+    .filter(Boolean)
+    .join('://')
+  const site = forwarded ? `${url.origin} via ${forwarded} ` : url.origin
+  return `${site}${trimmed(url.pathname)}${query ? `?${query}` : ''}`
 }
 
 function cookieNames(header: string | null): string[] {

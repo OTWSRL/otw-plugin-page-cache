@@ -44,7 +44,12 @@ A request is answered from the cache only when all of this holds:
 - It isn't a preview, and not a path under **Never cache**.
 
 And a page is stored only when the site answered `200` with HTML and set no cookie. Redirects,
-errors and "not found" pages are never stored.
+errors and "not found" pages are never stored. The cache asks the site once about such an
+address and then leaves it to the site for a minute, or until something is published.
+
+A page is kept for the host it was asked on, `X-Forwarded-Host` and `-Proto` included: a page
+rendered for one host is never given to a visitor of another. An address longer than 2,048
+characters is never stored.
 
 Client-side navigations (a click on a link inside a loaded page) ask the site for the page's
 data and aren't cached: the cache answers first loads, which is what search engines and most
@@ -104,7 +109,33 @@ by answering with the header `x-page-cache: skip`.
   copy until it's as old as **Keep a page for**. Set that to what you can live with.
 - **On serverless hosts** an instance's memory is short-lived, so few requests are hits. Set
   **CDN cache time** and let the host's CDN hold pages instead.
-- Responses carry `x-page-cache: HIT`, `MISS` or `BYPASS`, and `age`, to see what happened.
+- Responses carry `x-page-cache: HIT`, `MISS` or `BYPASS`, and `age`, to see what happened. One
+  without the header never went through the cache.
+- **A site should answer the same page to every visitor without a cookie.** The cache passes the
+  first visitor's request on to the site, their `User-Agent` and `Accept-Language` with it: a
+  template that goes by those shows everyone what the first visitor got.
+
+## What it costs a site
+
+Measured on sites built from npm with OTW CMS 1.12, once without the plugin and once with it:
+
+| Request                                          | Without the plugin | With it       | The difference                        |
+| ------------------------------------------------ | ------------------ | ------------- | ------------------------------------- |
+| A page, from the cache                           | 2.3 to 3.5 ms      | 0.6 to 1.1 ms | 1.7 to 2.4 ms faster                  |
+| A page, the first time (rendered and stored)     | 2.7 to 3.5 ms      | 3.7 to 5.1 ms | 1.0 to 1.7 ms slower, once per page   |
+| A page that isn't there, asked again             | 3.6 to 4.6 ms      | 3.7 to 4.9 ms | 0.1 to 0.3 ms slower                  |
+| The admin, the API, uploads, a signed-in visitor | 1.0 to 4.6 ms      |               | 0.1 to 0.4 ms slower                  |
+| Next.js's own files (scripts, styles, images)    |                    |               | None: they never reach the proxy      |
+| A site page (HTML)                               | 11,579 B           | 11,579 B      | None                                  |
+| Another admin screen (HTML)                      | 30,618 B           | 31,498 B      | The menu, 0.1 KB compressed           |
+| Code loaded when the server starts               |                    | 227 KB        | The proxy, which Next.js builds apart |
+| The server's memory at start                     | 44.0 MB            | 45.9 MB       | 1.9 MB, before any page is stored     |
+
+The time is measured from a client on the same machine, so it includes the request itself. What
+every request that isn't a file pays (0.1 to 0.4 ms) is Next.js running a proxy at all, whatever
+the proxy then does: it's the same with the cache switched off in its settings. A first visit
+costs a request more than rendering the page, because the proxy asks the site for it; so does an
+address that can't be stored, the first time in a minute.
 
 ## Development
 

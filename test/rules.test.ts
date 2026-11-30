@@ -79,13 +79,41 @@ describe('what may be answered from the cache', () => {
 
 describe('what a page is stored under', () => {
   const key = (path: string) => cacheKey(new URL(path, 'https://example.com'))
-  it('is its path and query, without where the visitor came from', () => {
-    expect(key('/blog/')).toBe('/blog')
-    expect(key('/')).toBe('/')
-    expect(key('/blog?utm_source=news&utm_medium=email&fbclid=x&gclid=y')).toBe('/blog')
-    expect(key('/search?s=tea&page=2&utm_campaign=x')).toBe('/search?page=2&s=tea')
+  it('is its host, path and query, without where the visitor came from', () => {
+    expect(key('/blog/')).toBe('https://example.com/blog')
+    expect(key('/')).toBe('https://example.com/')
+    expect(key('/blog?utm_source=news&utm_medium=email&fbclid=x&gclid=y')).toBe(
+      'https://example.com/blog',
+    )
+    expect(key('/search?s=tea&page=2&utm_campaign=x')).toBe(
+      'https://example.com/search?page=2&s=tea',
+    )
     expect(key('/search?page=2&s=tea')).toBe(key('/search?s=tea&page=2'))
     expect(key('/search?s=tea')).not.toBe(key('/search?s=coffee'))
+  })
+
+  it('is another page on another host, protocol or forwarded host', () => {
+    const on = (origin: string, headers: Record<string, string> = {}) =>
+      cacheKey(new URL('/blog', origin), new Headers(headers))
+    const keys = [
+      on('https://example.com'),
+      on('https://evil.example'),
+      on('http://example.com'),
+      on('https://example.com', { 'x-forwarded-host': 'evil.example' }),
+      on('https://example.com', { 'x-forwarded-host': 'example.com', 'x-forwarded-proto': 'http' }),
+      on('https://example.com', {
+        'x-forwarded-host': 'example.com',
+        'x-forwarded-proto': 'https',
+      }),
+    ]
+    expect(new Set(keys).size).toBe(keys.length)
+    // A host can't be spelled to look like another host's path.
+    expect(on('https://example.com', { 'x-forwarded-host': 'a/blog' })).not.toBe(
+      cacheKey(
+        new URL('/blog/blog', 'https://example.com'),
+        new Headers({ 'x-forwarded-host': 'a' }),
+      ),
+    )
   })
 })
 

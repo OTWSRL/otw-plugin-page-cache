@@ -52,4 +52,34 @@ describe('the page store', () => {
       bytes: 0,
     })
   })
+
+  it('remembers for a minute that an address’s answer can’t be stored', () => {
+    const store = createPageStore()
+    expect(store.refused('/gone', 0)).toBe(false)
+    store.refuse('/gone', 1000)
+    expect(store.refused('/gone', 1000)).toBe(true)
+    expect(store.refused('/gone', 60_999)).toBe(true)
+    expect(store.refused('/gone', 61_000)).toBe(false)
+    expect(store.refused('/other', 1000)).toBe(false)
+    // A purge means content changed: what wasn't a page may be one now.
+    store.refuse('/gone', 70_000)
+    store.purge(70_001)
+    expect(store.refused('/gone', 70_002)).toBe(false)
+  })
+
+  it('remembers only so many, and no address too long to be worth it', () => {
+    const store = createPageStore({ refusals: 3 })
+    for (const key of ['/a', '/b', '/c', '/d']) store.refuse(key, 0)
+    expect(['/a', '/b', '/c', '/d'].map((key) => store.refused(key, 1))).toEqual([
+      false,
+      true,
+      true,
+      true,
+    ])
+    const long = `/${'x'.repeat(600)}`
+    store.refuse(long, 0)
+    expect(store.refused(long, 1)).toBe(false)
+    // The one too long took nobody's place.
+    expect(store.refused('/b', 1)).toBe(true)
+  })
 })

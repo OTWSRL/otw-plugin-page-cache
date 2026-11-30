@@ -142,13 +142,103 @@ describe('the page cache’s proxy', () => {
       const first = await get(path)
       expect(first?.status).toBe(status)
       expect(first?.headers.get('x-page-cache')).toBe('BYPASS')
-      // Asked again, the site is asked again.
-      await get(path)
     }
-    expect((await get('/moved'))?.headers.get('location')).toBe('/new')
-    expect((await get('/welcome'))?.headers.get('set-cookie')).toBe('seen=1')
-    expect(asked).toHaveLength(10)
+    expect(asked).toHaveLength(4)
     expect(pageStore().stats().pages).toBe(0)
+  })
+
+  it('asks the site once about an address it can’t store, then leaves it to the site', async () => {
+    await boot()
+    render = () =>
+      new Response('Not found', { status: 404, headers: { 'content-type': 'text/html' } })
+    expect((await get('/gone'))?.status).toBe(404)
+    // The visitors after reach the site the usual way: it isn't asked from here and again.
+    expect(await get('/gone')).toBeNull()
+    expect(await get('/gone?utm_source=news')).toBeNull()
+    expect(asked).toHaveLength(1)
+    expect(pageStore().stats()).toMatchObject({ misses: 1, bypassed: 2, pages: 0 })
+    // Another address is its own question.
+    expect((await get('/gone-too'))?.status).toBe(404)
+    expect(asked).toHaveLength(2)
+  })
+
+  it('asks again after a minute, and once the plugin purged: the address may be a page now', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T10:00:00Z') })
+    try {
+      await boot()
+      render = () => new Response(null, { status: 307, headers: { location: '/new' } })
+      expect((await get('/moved'))?.status).toBe(307)
+      vi.setSystemTime(new Date('2026-12-01T10:00:59Z'))
+      expect(await get('/moved')).toBeNull()
+      vi.setSystemTime(new Date('2026-12-01T10:01:01Z'))
+      expect((await get('/moved'))?.headers.get('location')).toBe('/new')
+      expect(asked).toHaveLength(2)
+
+      expect(await get('/moved')).toBeNull()
+      pageStore().purge(Date.now())
+      render = () => html('<p>a page now</p>')
+      expect((await get('/moved'))?.headers.get('x-page-cache')).toBe('MISS')
+      expect((await get('/moved'))?.headers.get('x-page-cache')).toBe('HIT')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never takes a passing trouble for the address’s answer', async () => {
+    await boot()
+    for (const status of [500, 503, 429]) {
+      render = () => new Response('Later', { status, headers: { 'content-type': 'text/html' } })
+      expect((await get(`/busy-${status}`))?.status).toBe(status)
+      render = () => html('<p>back</p>')
+      expect((await get(`/busy-${status}`))?.headers.get('x-page-cache')).toBe('MISS')
+    }
+  })
+
+  it('asks for the whole page, whatever the first visitor’s browser already holds', async () => {
+    await boot()
+    const first = await get('/blog', {
+      'if-none-match': '"abc"',
+      'if-modified-since': 'Tue, 01 Dec 2026 10:00:00 GMT',
+      range: 'bytes=0-9',
+      'if-range': '"abc"',
+      'accept-language': 'it',
+    })
+    expect(first?.headers.get('x-page-cache')).toBe('MISS')
+    const sent = asked[0]!.headers
+    for (const name of ['if-none-match', 'if-modified-since', 'range', 'if-range']) {
+      expect(sent.get(name), name).toBeNull()
+    }
+    expect(sent.get('accept-language')).toBe('it')
+    expect((await get('/blog'))?.headers.get('x-page-cache')).toBe('HIT')
+  })
+
+  it('keeps a page for the host it was rendered for: a made-up one reaches nobody else', async () => {
+    await boot()
+    render = (request) => html(`<p>for ${request.headers.get('host')}</p>`)
+    const forged = await proxy(new Request('https://evil.example/blog'))
+    expect(await forged?.text()).toBe('<p>for evil.example</p>')
+    const visitor = await get('/blog')
+    expect(visitor?.headers.get('x-page-cache')).toBe('MISS')
+    expect(await visitor?.text()).toBe('<p>for example.com</p>')
+    expect(await (await get('/blog'))?.text()).toBe('<p>for example.com</p>')
+
+    // Behind a reverse proxy the host arrives in a header, which anyone can send to a server
+    // that faces the internet: a page rendered for it is that host's too.
+    render = (request) => html(`<p>via ${request.headers.get('x-forwarded-host')}</p>`)
+    const via = await get('/news', {
+      'x-forwarded-host': 'evil.example',
+      'x-forwarded-proto': 'http',
+    })
+    expect(await via?.text()).toBe('<p>via evil.example</p>')
+    expect(await (await get('/news'))?.text()).toBe('<p>via null</p>')
+  })
+
+  it('leaves an address too long to be worth keeping to the site', async () => {
+    await boot()
+    expect(await get(`/${'x'.repeat(3000)}`)).toBeNull()
+    expect(await get(`/blog?q=${'x'.repeat(3000)}`)).toBeNull()
+    expect(asked).toEqual([])
+    expect(pageStore().stats()).toMatchObject({ bypassed: 2, misses: 0 })
   })
 
   it('asks the site once for visitors who miss together', async () => {

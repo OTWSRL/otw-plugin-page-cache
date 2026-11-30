@@ -51,9 +51,12 @@ test('a visitor gets a page rendered once, then from the cache', async ({
     cache: 'HIT',
     rendered: first.rendered,
   })
-  // A page that isn't there is asked of the site each time.
+  // A page that isn't there is asked of the site once from the cache's proxy, which finds it
+  // can't be stored; the visits after reach the site directly, with no request in between.
   expect(await visit(visitor, '/no-such-page')).toMatchObject({ status: 404, cache: 'BYPASS' })
-  expect((await visit(visitor, '/no-such-page')).cache).toBe('BYPASS')
+  const again = await visit(visitor, '/no-such-page')
+  expect(again.status).toBe(404)
+  expect(again.cache).toBeUndefined()
   await visitor.dispose()
 })
 

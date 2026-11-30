@@ -1,7 +1,7 @@
 import type { Kernel } from '@otwdesign/core'
 import { bootedKernel, ownOrigin } from '@otwdesign/next/proxy'
 import type { ProxyHandler } from '@otwdesign/sdk'
-import { bypassReason, cacheKey, parseList, storable, type Rules } from './rules'
+import { bypassReason, cacheKey, MAX_KEY, parseList, storable, type Rules } from './rules'
 import { pageStore, type StoredPage } from './store'
 
 /** The plugin's id, as the kernel knows it. */
@@ -19,6 +19,19 @@ const HOP = new Set([
   'content-encoding',
   'upgrade',
 ])
+
+/**
+ * Headers that ask for part of a page, or for it only if it changed. The site is asked for the
+ * whole page, which is what's stored and what every visitor gets from the cache.
+ */
+const PARTIAL = [
+  'if-none-match',
+  'if-modified-since',
+  'if-match',
+  'if-unmodified-since',
+  'if-range',
+  'range',
+]
 
 const rulesByKernel = new WeakMap<Kernel, Rules>()
 
@@ -69,6 +82,7 @@ function answer(
 async function fill(request: Request, url: URL, key: string, rules: Rules, now: number) {
   const headers = new Headers(request.headers)
   for (const name of HOP) headers.delete(name)
+  for (const name of PARTIAL) headers.delete(name)
   headers.set(INTERNAL, '1')
   // The site sees the address the visitor used, whatever address this request goes to.
   headers.set('host', url.host)
@@ -77,7 +91,12 @@ async function fill(request: Request, url: URL, key: string, rules: Rules, now: 
     headers,
     redirect: 'manual',
   })
-  if (!storable(response)) return { page: null, response }
+  if (!storable(response)) {
+    // An answer that would come again (a missing page, a redirect, a feed) is remembered, so the
+    // visitors after reach the site directly. An error, or "try later", may be gone in a moment.
+    if (response.status < 500 && response.status !== 429) pageStore().refuse(key, now)
+    return { page: null, response }
+  }
   const page: StoredPage = {
     body: await response.arrayBuffer(),
     headers: [...response.headers].filter(([name]) => !HOP.has(name)),
@@ -107,12 +126,23 @@ const pageCache: ProxyHandler = async (request) => {
     store.count('bypassed')
     return null
   }
-  const key = cacheKey(url)
+  const key = cacheKey(url, request.headers)
+  if (key.length > MAX_KEY) {
+    store.count('bypassed')
+    return null
+  }
   const now = Date.now()
   const hit = store.get(key, now)
   if (hit) {
     store.count('hits')
     return answer(hit, request, rules, 'HIT', now)
+  }
+
+  // Asked a moment ago, the site's answer for this address wasn't one to store: it goes to the
+  // site, without the request from here that finding that out again would cost.
+  if (store.refused(key, now)) {
+    store.count('bypassed')
+    return null
   }
 
   store.count('misses')
