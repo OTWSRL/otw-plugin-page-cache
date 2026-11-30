@@ -1,6 +1,6 @@
 {
   "name": "@otwdesign/plugin-page-cache",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A full-page cache for OTW CMS: visitors who aren't signed in get pages from memory, cleared when content changes.",
   "license": "Apache-2.0",
   "author": "OTW SRL",

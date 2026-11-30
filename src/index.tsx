@@ -59,7 +59,7 @@ const isPublic = (entry: Entry | null | undefined) => entry?.status === 'publish
 
 export default definePlugin({
   id: 'page-cache',
-  version: '1.0.0',
+  version: '1.0.1',
   name: 'Page Cache',
   description:
     'Serves pages to visitors who aren’t signed in from memory, without rendering them again.',
