@@ -5,6 +5,11 @@ export interface StoredPage {
   /** In milliseconds since 1970. */
   storedAt: number
   expiresAt: number
+  /**
+   * What the page shows, as it said when it rendered (`entry:…`, `shop.product:…`). A page
+   * with none is forgotten whenever anything changes.
+   */
+  tags?: readonly string[]
 }
 
 export interface CacheStats {
@@ -45,8 +50,12 @@ export interface PageStore {
   refuse(key: string, now: number): void
   /** Whether the address's answer couldn't be stored a moment ago. */
   refused(key: string, now: number): boolean
-  /** Forgets every page, and every address remembered as not one to store. */
-  purge(now: number): void
+  /**
+   * Forgets pages, and every address remembered as not one to store. Without `tags`, every
+   * page. With them, the pages that show one of those things and the pages that never said
+   * what they show; the rest stay.
+   */
+  purge(now: number, what?: { tags: readonly string[] }): void
   count(what: 'hits' | 'misses' | 'bypassed'): void
   stats(): CacheStats
 }
@@ -61,6 +70,9 @@ export function createPageStore(
   const refusals = new Map<string, number>()
   // A Map keeps insertion order: the first key is the least recently used.
   const pages = new Map<string, StoredPage>()
+  /** The pages that show each thing, and the pages that never said what they show. */
+  const byTag = new Map<string, Set<string>>()
+  const untagged = new Set<string>()
   let bytes = 0
   const counts = { hits: 0, misses: 0, bypassed: 0, stored: 0, purges: 0 }
   let lastPurge: number | null = null
@@ -69,6 +81,12 @@ export function createPageStore(
     if (!page) return
     bytes -= page.body.byteLength
     pages.delete(key)
+    untagged.delete(key)
+    for (const tag of page.tags ?? []) {
+      const keys = byTag.get(tag)
+      keys?.delete(key)
+      if (keys?.size === 0) byTag.delete(tag)
+    }
   }
   return {
     get(key, now) {
@@ -87,6 +105,12 @@ export function createPageStore(
       pages.set(key, page)
       bytes += page.body.byteLength
       counts.stored++
+      if (!page.tags?.length) untagged.add(key)
+      for (const tag of page.tags ?? []) {
+        const keys = byTag.get(tag)
+        if (keys) keys.add(key)
+        else byTag.set(tag, new Set([key]))
+      }
       for (const oldest of pages.keys()) {
         if (pages.size <= maxPages && bytes <= maxBytes) break
         drop(oldest)
@@ -108,10 +132,18 @@ export function createPageStore(
       refusals.delete(key)
       return false
     },
-    purge(now) {
-      pages.clear()
+    purge(now, what) {
+      if (what) {
+        for (const tag of what.tags) for (const key of [...(byTag.get(tag) ?? [])]) drop(key)
+        for (const key of [...untagged]) drop(key)
+      } else {
+        pages.clear()
+        byTag.clear()
+        untagged.clear()
+        bytes = 0
+      }
+      // An address that had no page a moment ago may have one now.
       refusals.clear()
-      bytes = 0
       counts.purges++
       lastPurge = now
     },

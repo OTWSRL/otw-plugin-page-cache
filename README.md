@@ -57,13 +57,18 @@ visitors make.
 
 ## When it's cleared
 
-Everything is cleared when something a visitor could see changes:
+A page is forgotten when something it shows changes, once that change is saved:
 
-- a published entry is saved, trashed, restored or deleted (saving a draft clears nothing);
-- a category or tag is added, changed or deleted, or a published entry's terms change;
-- a file's details change, or a file is deleted;
-- a setting is saved, or a plugin is activated or deactivated;
-- **Page Cache › Status › Purge the cache** is pressed.
+- **A published entry is saved, trashed, restored or deleted, or its terms change** (saving a
+  draft clears nothing): the entry's own page, every list of its type's entries (the blog, a
+  category's archive), and every page that never said what it shows. Other entries' pages stay.
+- **A category or tag is added, changed or deleted; a file's details change or a file is
+  deleted; a setting is saved; a plugin is activated or deactivated; Page Cache › Status › Purge
+  the cache is pressed:** everything.
+
+Pages say what they show as they render: the CMS's own name their entry, type or term, and a
+plugin's page names its own with `context.tag()`. A page that names nothing is cleared by every
+change, as all pages were before 1.1.
 
 A page is also rendered again after **Keep a page for** (10 minutes by default).
 
@@ -99,8 +104,30 @@ export default definePlugin({
 })
 ```
 
-`cms.services.get('pageCache').purge()` forgets every page. A page can also refuse to be stored
-by answering with the header `x-page-cache: skip`.
+`cms.services.get('pageCache').purge()` forgets every page. To forget only the pages that show
+what changed, name it as the page did, once the change is saved:
+
+```ts
+// In the page's loader:
+context.tag(`shop.product:${product.id}`)
+
+// Where the product changes:
+await cms.afterCommit(() =>
+  cms.services.get('pageCache').purge({ tags: [`shop.product:${product.id}`] }),
+)
+```
+
+A page that is its visitor's own calls `context.personal()` in its loader and is never stored.
+
+A cookie of your own that doesn't make its visitor someone in particular is declared, so those
+who have it still get cached pages:
+
+```ts
+cms.services.get('pageCache').ignoreCookie('shop_cart')
+```
+
+Cached pages are rendered without any cookie, so nothing of one visitor's reaches another: what
+the cookie stands for, such as a cart's count, is for the browser to fill in.
 
 ## Limits
 
@@ -111,9 +138,9 @@ by answering with the header `x-page-cache: skip`.
   **CDN cache time** and let the host's CDN hold pages instead.
 - Responses carry `x-page-cache: HIT`, `MISS` or `BYPASS`, and `age`, to see what happened. One
   without the header never went through the cache.
-- **A site should answer the same page to every visitor without a cookie.** The cache passes the
-  first visitor's request on to the site, their `User-Agent` and `Accept-Language` with it: a
-  template that goes by those shows everyone what the first visitor got.
+- **A site should answer the same page to every visitor.** The cache asks the site for a page
+  without the visitor's cookies, but with their `User-Agent` and `Accept-Language`: a template
+  that goes by those shows everyone what the first visitor got.
 
 ## What it costs a site
 

@@ -1,5 +1,12 @@
 import type { Kernel } from '@otwdesign/core'
-import { bootedKernel, ownOrigin } from '@otwdesign/next/proxy'
+import { randomUUID } from 'node:crypto'
+import {
+  bootedKernel,
+  expectPageFacts,
+  ownOrigin,
+  PAGE_FACTS_HEADER,
+  takePageFacts,
+} from '@otwdesign/next/proxy'
 import type { ProxyHandler } from '@otwdesign/sdk'
 import { bypassReason, cacheKey, MAX_KEY, parseList, storable, type Rules } from './rules'
 import { pageStore, type StoredPage } from './store'
@@ -53,7 +60,10 @@ function rulesOf(kernel: Kernel): Rules {
         ...parseList(kernel.setting('page-cache.exclude')),
         ...kernel.service('pageCache').excluded(),
       ],
-      ignoreCookies: parseList(kernel.setting('page-cache.ignore_cookies')),
+      ignoreCookies: [
+        ...parseList(kernel.setting('page-cache.ignore_cookies')),
+        ...kernel.service('pageCache').ignoredCookies(),
+      ],
       cdnMaxAge: seconds('page-cache.cdn_max_age', 0),
     }
     rulesByKernel.set(kernel, rules)
@@ -93,12 +103,23 @@ async function fill(request: Request, url: URL, key: string, rules: Rules, now: 
   headers.set(INTERNAL, '1')
   // The site sees the address the visitor used, whatever address this request goes to.
   headers.set('host', url.host)
-  const response = await fetch(`${ownOrigin(url.origin)}${url.pathname}${url.search}`, {
-    method: 'GET',
-    headers,
-    redirect: 'manual',
-  })
-  if (!storable(response)) {
+  // The page says what it shows, and whether it's its visitor's own, under an id only this
+  // request knows: a visitor who sends the header names an id nobody is waiting on.
+  const id = randomUUID()
+  headers.set(PAGE_FACTS_HEADER, id)
+  expectPageFacts(id)
+  let response: Response
+  let facts: ReturnType<typeof takePageFacts>
+  try {
+    response = await fetch(`${ownOrigin(url.origin)}${url.pathname}${url.search}`, {
+      method: 'GET',
+      headers,
+      redirect: 'manual',
+    })
+  } finally {
+    facts = takePageFacts(id)
+  }
+  if (!storable(response) || facts?.personal) {
     // An answer that would come again (a missing page, a redirect, a feed) is remembered, so the
     // visitors after reach the site directly. An error, or "try later", may be gone in a moment.
     if (response.status < 500 && response.status !== 429) pageStore().refuse(key, now)
@@ -109,6 +130,8 @@ async function fill(request: Request, url: URL, key: string, rules: Rules, now: 
     headers: [...response.headers].filter(([name]) => !HOP.has(name)),
     storedAt: now,
     expiresAt: now + rules.ttlSeconds * 1000,
+    // None, where the page rendered apart from this proxy or said nothing: any change forgets it.
+    tags: facts?.tags,
   }
   pageStore().set(key, page)
   return { page, response }

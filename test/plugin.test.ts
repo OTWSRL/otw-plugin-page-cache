@@ -70,6 +70,73 @@ describe('the page cache plugin', () => {
     expect(still()).toBe(false)
   })
 
+  it('forgets only the pages that show what changed, and those that never said', async () => {
+    site = await createTestKernel({ plugins: [pageCache] })
+    const { content } = site.kernel
+    const one = await content.create('core.post', { title: 'One', status: 'published' })
+    const two = await content.create('core.post', { title: 'Two', status: 'published' })
+    const about = await content.create('core.page', { title: 'About', status: 'published' })
+    const keep = (key: string, tags?: string[]) => {
+      pageStore().set(key, { ...page(), tags })
+      return () => pageStore().get(key, 0) !== undefined
+    }
+    const pages = () => ({
+      one: keep('/one', [`entry:${one.id}`]),
+      two: keep('/two', [`entry:${two.id}`]),
+      blog: keep('/', ['type:core.post']),
+      about: keep('/about', [`entry:${about.id}`]),
+      shop: keep('/shop', ['shop.products']),
+      plain: keep('/plain'),
+    })
+    let still = pages()
+    await content.update(one.id, { title: 'One, again' })
+    expect({
+      one: still.one(),
+      two: still.two(),
+      blog: still.blog(),
+      about: still.about(),
+      shop: still.shop(),
+      plain: still.plain(),
+    }).toEqual({ one: false, two: true, blog: false, about: true, shop: true, plain: false })
+    // A page of another type leaves the posts and their lists alone.
+    still = pages()
+    await content.update(about.id, { title: 'About us' })
+    expect([still.one(), still.blog(), still.about()]).toEqual([true, true, false])
+    // A term is on entries and names archives: every page goes.
+    still = pages()
+    await content.createTerm('core.category', { name: 'News' })
+    expect([still.one(), still.two(), still.shop()]).toEqual([false, false, false])
+  })
+
+  it('forgets once the change is saved, and not at all if it’s undone', async () => {
+    let cms: PluginContext | undefined
+    const probe = definePlugin({
+      id: 'probe',
+      version: '1.0.0',
+      setup(context) {
+        cms = context
+      },
+    })
+    site = await createTestKernel({ plugins: [pageCache, probe] })
+    const { content } = site.kernel
+    const post = await content.create('core.post', { title: 'One', status: 'published' })
+    let still = cached()
+    await cms!.transaction(async () => {
+      await content.update(post.id, { title: 'Two' })
+      // Not yet: a page rendered now would still show "One", and be kept so.
+      expect(still()).toBe(true)
+    })
+    expect(still()).toBe(false)
+    still = cached()
+    await expect(
+      cms!.transaction(async () => {
+        await content.update(post.id, { title: 'Three' })
+        throw new Error('undo')
+      }),
+    ).rejects.toThrow('undo')
+    expect(still()).toBe(true)
+  })
+
   it('purges when a kernel boots, as after a setting or a plugin changed', async () => {
     site = await createTestKernel({ plugins: [pageCache] })
     const still = cached()
@@ -96,6 +163,19 @@ describe('the page cache plugin', () => {
     const service = site.kernel.service('pageCache')
     expect(service.excluded()).toEqual(['/cart', '/checkout*'])
     expect(() => service.exclude('cart')).toThrow('starts with a /')
+    // A cookie of the plugin's own that doesn't make its visitor someone in particular.
+    service.ignoreCookie('shop_cart')
+    service.ignoreCookie('shop_seen_*')
+    expect(service.ignoredCookies()).toEqual(['shop_cart', 'shop_seen_*'])
+    expect(() => service.ignoreCookie('shop cart')).toThrow('A cookie name')
+    expect(() => service.ignoreCookie('*')).toThrow('A cookie name')
+    // Only the pages that show one of the things named.
+    pageStore().set('/chair', { ...page(), tags: ['shop.product:1'] })
+    pageStore().set('/lamp', { ...page(), tags: ['shop.product:2'] })
+    service.purge({ tags: ['shop.product:1'] })
+    expect(pageStore().get('/chair', 0)).toBeUndefined()
+    expect(pageStore().get('/lamp', 0)).toBeDefined()
+    expect(() => service.purge({ tags: 'shop.product:1' as never })).toThrow('purge() takes')
 
     const still = cached()
     cms!.services.get('pageCache').purge()

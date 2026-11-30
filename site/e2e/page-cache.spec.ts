@@ -121,6 +121,46 @@ test('publishing a post clears the cache, and the home page shows it', async ({
   await visitor.dispose()
 })
 
+test('changing one post leaves another post’s cached page alone', async ({
+  page,
+  playwright,
+  baseURL,
+}) => {
+  const visitor = await playwright.request.newContext({ baseURL })
+  await page.goto('/admin/login')
+  await page.getByLabel('Email').fill(ADMIN.email)
+  await page.getByLabel('Password').fill(ADMIN.password)
+  await page.getByRole('button', { name: 'Log In' }).click()
+  await page.goto('/admin/posts/new')
+  await page.getByLabel('Add title').fill('Second loaf')
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  await notice(page, 'Post published.')
+
+  await visit(visitor, '/fresh-from-the-oven')
+  await visit(visitor, '/second-loaf')
+  await visit(visitor, '/')
+  const oven = await visit(visitor, '/fresh-from-the-oven')
+  expect(oven.cache).toBe('HIT')
+  expect((await visit(visitor, '/second-loaf')).cache).toBe('HIT')
+  expect((await visit(visitor, '/')).cache).toBe('HIT')
+
+  await page.getByLabel('Add title').fill('Second loaf, improved')
+  await page.getByRole('button', { name: 'Update', exact: true }).click()
+  await notice(page, 'Post updated.')
+
+  // The post that changed, and the list that shows its title, are rendered again.
+  const changed = await visit(visitor, '/second-loaf')
+  expect(changed.cache).toBe('MISS')
+  expect(changed.body).toContain('Second loaf, improved')
+  expect((await visit(visitor, '/')).cache).toBe('MISS')
+  // The other post's page is the one rendered before, served from the cache.
+  expect(await visit(visitor, '/fresh-from-the-oven')).toMatchObject({
+    cache: 'HIT',
+    rendered: oven.rendered,
+  })
+  await visitor.dispose()
+})
+
 test('the status page counts, and Purge empties the cache', async ({
   page,
   playwright,

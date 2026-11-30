@@ -1,3 +1,5 @@
+import { publishPageFacts } from '@otwdesign/next/proxy'
+import { definePlugin } from '@otwdesign/sdk'
 import { createTestKernel, type TestKernel } from '@otwdesign/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import pageCache from '../src/index'
@@ -120,6 +122,73 @@ describe('the page cache’s proxy', () => {
     const second = await get('/', { cookie: 'theme=light' })
     expect(second?.headers.get('x-page-cache')).toBe('HIT')
     expect(await second!.text()).toBe('<p>cookie: none</p>')
+  })
+
+  it('keeps what a page says it shows, and forgets the page by it', async () => {
+    await boot()
+    const says =
+      (tags: string[], personal = false) =>
+      (request: Request) => {
+        publishPageFacts(request.headers.get('x-cms-page-facts')!, { tags, personal })
+        return html(`<p>render ${++renders}</p>`)
+      }
+    render = says(['shop.product:1'])
+    expect((await get('/chair'))?.headers.get('x-page-cache')).toBe('MISS')
+    render = says(['shop.product:2'])
+    expect((await get('/lamp'))?.headers.get('x-page-cache')).toBe('MISS')
+    site!.kernel.service('pageCache').purge({ tags: ['shop.product:1'] })
+    expect((await get('/lamp'))?.headers.get('x-page-cache')).toBe('HIT')
+    render = says(['shop.product:1'])
+    expect((await get('/chair'))?.headers.get('x-page-cache')).toBe('MISS')
+  })
+
+  it('never keeps a page that says it’s its visitor’s own', async () => {
+    await boot()
+    render = (request) => {
+      publishPageFacts(request.headers.get('x-cms-page-facts')!, { tags: [], personal: true })
+      return html('<p>your orders</p>')
+    }
+    const first = await get('/orders')
+    expect(first?.headers.get('x-page-cache')).toBe('BYPASS')
+    expect(await first!.text()).toBe('<p>your orders</p>')
+    expect(pageStore().stats().pages).toBe(0)
+    // Remembered for a minute, so the next visitor reaches the site directly.
+    expect(await get('/orders')).toBeNull()
+  })
+
+  it('takes a page’s word only for the request it made itself', async () => {
+    await boot()
+    // A visitor's own header names an id nobody waits on: it's replaced, and fills nothing.
+    render = (request) => {
+      expect(request.headers.get('x-cms-page-facts')).not.toBe('mine')
+      publishPageFacts('mine', { tags: ['shop.product:1'], personal: true })
+      return html('<p>page</p>')
+    }
+    expect((await get('/', { 'x-cms-page-facts': 'mine' }))?.headers.get('x-page-cache')).toBe(
+      'MISS',
+    )
+    // Stored, since nothing said it was personal; untagged, so any purge forgets it.
+    site!.kernel.service('pageCache').purge({ tags: ['shop.other'] })
+    expect((await get('/'))?.headers.get('x-page-cache')).toBe('MISS')
+  })
+
+  it('counts a cookie a plugin declared as nobody’s in particular', async () => {
+    const shop = definePlugin({
+      id: 'shop',
+      version: '1.0.0',
+      optional: { 'page-cache': '^1.0.0' },
+      async setup(cms) {
+        await cms.when('page-cache', () => cms.services.get('pageCache').ignoreCookie('shop_cart'))
+      },
+    })
+    site = await createTestKernel({ plugins: [pageCache, shop] })
+    shared.__cmsKernel = site.kernel
+    expect((await get('/', { cookie: 'shop_cart=tok_1' }))?.headers.get('x-page-cache')).toBe(
+      'MISS',
+    )
+    expect(asked[0]!.headers.get('cookie')).toBeNull()
+    expect((await get('/', { cookie: 'shop_cart=tok_2' }))?.headers.get('x-page-cache')).toBe('HIT')
+    expect(await get('/', { cookie: 'shop_cart=tok_2; cms_session=abc' })).toBeNull()
   })
 
   it('goes by the settings: excluded paths, ignored cookies, how long a page is kept', async () => {
