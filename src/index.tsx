@@ -82,7 +82,7 @@ export default definePlugin({
   description:
     'Serves pages to visitors who aren’t signed in from memory, without rendering them again.',
   icon: 'chart',
-  requires: { core: '^1.6.0' },
+  requires: { core: '^1.14.0' },
   settings: {
     'page-cache.enabled': {
       type: 'boolean',

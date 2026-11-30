@@ -53,9 +53,9 @@
     "release": "changeset publish"
   },
   "peerDependencies": {
-    "@otwdesign/admin-ui": "^1.6.0",
-    "@otwdesign/next": "^1.6.0",
-    "@otwdesign/sdk": "^1.6.0",
+    "@otwdesign/admin-ui": "^1.14.0",
+    "@otwdesign/next": "^1.14.0",
+    "@otwdesign/sdk": "^1.14.0",
     "react": "^19.0.0"
   },
   "devDependencies": {

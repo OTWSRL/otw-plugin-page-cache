@@ -20,7 +20,7 @@ Measured on a site with 1,500 posts (production build, embedded database):
 npx cms plugin add @otwdesign/plugin-page-cache
 ```
 
-or from the admin, **Plugins › Add Plugin**. It needs OTW CMS 1.6 or later. Activate **Page
+or from the admin, **Plugins › Add Plugin**. It needs OTW CMS 1.14 or later. Activate **Page
 Cache** on the Plugins screen. `cms generate` (which `dev` and `build` run) then writes the
 site's `src/proxy.ts`, where the cache answers; a site with a `proxy.ts` of its own adds the
 plugin's to it:
