@@ -27,21 +27,8 @@ const HOP = new Set([
   'upgrade',
 ])
 
-/**
- * Headers that ask for part of a page, or for it only if it changed. The site is asked for the
- * whole page, which is what's stored and what every visitor gets from the cache.
- */
-const PARTIAL = [
-  'if-none-match',
-  'if-modified-since',
-  'if-match',
-  'if-unmodified-since',
-  'if-range',
-  'range',
-]
-
-/** Headers that say who is asking: never sent with a request whose answer is kept for all. */
-const PERSONAL = ['cookie', 'authorization', 'proxy-authorization']
+/** The headers a page is kept under, beside its address: the only ones its request carries on. */
+const KEYED = ['x-forwarded-proto', 'x-forwarded-host']
 
 const rulesByKernel = new WeakMap<Kernel, Rules>()
 
@@ -93,16 +80,20 @@ function answer(
 
 /** Asks the site itself for the page, as nobody in particular, and stores what may be stored. */
 async function fill(request: Request, url: URL, key: string, rules: Rules, now: number) {
-  const headers = new Headers(request.headers)
-  for (const name of HOP) headers.delete(name)
-  for (const name of PARTIAL) headers.delete(name)
-  // The page is stored for everyone, so the site is asked for it as nobody. A cookie counted as
-  // harmless still names its visitor: a page or a slot that read it (a cart's count, a theme)
-  // would put that one visitor's own into what every other visitor gets.
-  for (const name of PERSONAL) headers.delete(name)
-  headers.set(INTERNAL, '1')
-  // The site sees the address the visitor used, whatever address this request goes to.
-  headers.set('host', url.host)
+  // The page is stored for everyone, so the site is asked for it as nobody: nothing of the
+  // first visitor's request goes with it but what the page is kept under. Not their cookies,
+  // and not their language, browser, address or a header of the site's own either, any of which
+  // a page might answer to. The site is told which page, at which address (the host a reverse
+  // proxy passed on is part of that, and of the key), and that the whole of it is wanted as HTML.
+  const headers = new Headers({
+    accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+    host: url.host,
+    [INTERNAL]: '1',
+  })
+  for (const name of KEYED) {
+    const value = request.headers.get(name)
+    if (value !== null) headers.set(name, value)
+  }
   // The page says what it shows, and whether it's its visitor's own, under an id only this
   // request knows: a visitor who sends the header names an id nobody is waiting on.
   const id = randomUUID()

@@ -115,13 +115,34 @@ export function bypassReason(
 }
 
 /**
+ * What a page may say it differs by and still be one page for everyone: how it's packed for the
+ * wire, and the headers of the router's own requests, which never reach the cache.
+ */
+const SHARED_VARY = new Set([
+  'accept-encoding',
+  'rsc',
+  'next-router-state-tree',
+  'next-router-prefetch',
+  'next-router-segment-prefetch',
+  'next-url',
+])
+
+/**
  * Whether an answer from the site may be stored and given to other visitors: a whole HTML page
- * that sets no cookie. A redirect, an error or a page that signs someone in is nobody else's.
+ * that sets no cookie and doesn't differ by visitor. A redirect, an error or a page that signs
+ * someone in is nobody else's.
  */
 export function storable(response: { status: number; headers: Headers }): boolean {
   if (response.status !== 200) return false
   if (!(response.headers.get('content-type') ?? '').startsWith('text/html')) return false
   if (response.headers.has('set-cookie')) return false
+  // A page that says it differs by something of its visitor's (their language, their browser)
+  // is as many pages as there are visitors, and is kept under none of that.
+  const varies = (response.headers.get('vary') ?? '')
+    .split(',')
+    .map((name) => name.trim().toLowerCase())
+    .filter(Boolean)
+  if (varies.some((name) => !SHARED_VARY.has(name))) return false
   // What a page says about itself wins: a plugin's page can refuse with this header.
   return response.headers.get('x-page-cache') !== 'skip'
 }

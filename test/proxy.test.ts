@@ -60,10 +60,10 @@ describe('the page cache’s proxy', () => {
     const first = await get('/blog?utm_source=news', { 'user-agent': 'A browser' })
     expect(first?.headers.get('x-page-cache')).toBe('MISS')
     expect(await first?.text()).toBe('<p>render 1</p>')
-    // Asked on this server's own address, as the visitor did: their host, their headers.
+    // Asked on this server's own address, for the host the visitor asked.
     expect(asked).toHaveLength(1)
     expect(asked[0]!.url).toBe('http://127.0.0.1:3999/blog?utm_source=news')
-    expect(asked[0]!.headers.get('user-agent')).toBe('A browser')
+    expect(asked[0]!.headers.get('host')).toBe('example.com')
     expect(asked[0]!.headers.get('x-page-cache-fill')).toBe('1')
 
     const second = await get('/blog')
@@ -115,13 +115,85 @@ describe('the page cache’s proxy', () => {
     expect(first?.headers.get('x-page-cache')).toBe('MISS')
     expect(asked[0]!.headers.get('cookie')).toBeNull()
     expect(asked[0]!.headers.get('authorization')).toBeNull()
-    // What isn't the visitor's own still reaches the site.
-    expect(asked[0]!.headers.get('accept-language')).toBe('en')
     expect(await first!.text()).toBe('<p>cookie: none</p>')
     // And the next visitor gets that page, not the first one's.
     const second = await get('/', { cookie: 'theme=light' })
     expect(second?.headers.get('x-page-cache')).toBe('HIT')
     expect(await second!.text()).toBe('<p>cookie: none</p>')
+  })
+
+  it('asks with nothing of the first visitor’s: not their language, browser, address or own headers', async () => {
+    await boot()
+    const NAMES = [
+      'accept-language',
+      'user-agent',
+      'referer',
+      'x-forwarded-for',
+      'x-real-ip',
+      'x-forwarded-host',
+      'x-api-key',
+      'x-member',
+      'sec-ch-ua-mobile',
+    ]
+    render = (request) =>
+      html(NAMES.map((name) => `${name}=${request.headers.get(name) ?? 'none'}`).join(' '))
+    const first = await get('/', {
+      'accept-language': 'de',
+      'user-agent': 'A phone',
+      referer: 'https://elsewhere.example/',
+      'x-forwarded-for': '203.0.113.9',
+      'x-real-ip': '203.0.113.9',
+      'x-api-key': 'a key',
+      'x-member': 'gold',
+      'sec-ch-ua-mobile': '?1',
+    })
+    expect(first?.headers.get('x-page-cache')).toBe('MISS')
+    const sent = asked[0]!.headers
+    for (const name of NAMES) expect(sent.get(name), name).toBeNull()
+    // The site is told which page, at which host, and that HTML is wanted.
+    expect(sent.get('host')).toBe('example.com')
+    expect(sent.get('accept')).toContain('text/html')
+    expect([...sent.keys()].sort()).toEqual(
+      ['accept', 'host', 'x-cms-page-facts', 'x-page-cache-fill'].sort(),
+    )
+    const second = await get('/', { 'accept-language': 'fr', 'user-agent': 'A laptop' })
+    expect(second?.headers.get('x-page-cache')).toBe('HIT')
+    expect(await second!.text()).not.toMatch(/=de|phone|203\.0|gold|a key/i)
+
+    // The host a reverse proxy passed on is part of what a page is kept under, so it's the one
+    // header that goes on: a page asked for under a made-up one is kept for that one alone.
+    const forged = await get('/', {
+      'x-forwarded-host': 'evil.example',
+      'x-forwarded-proto': 'http',
+    })
+    expect(forged?.headers.get('x-page-cache')).toBe('MISS')
+    expect(asked[1]!.headers.get('x-forwarded-host')).toBe('evil.example')
+    expect((await get('/'))?.headers.get('x-page-cache')).toBe('HIT')
+    expect(await (await get('/'))!.text()).toContain('x-forwarded-host=none')
+  })
+
+  it('never keeps a page that says it differs by something of its visitor’s', async () => {
+    await boot()
+    for (const vary of [
+      'Accept-Language',
+      'User-Agent',
+      'accept-encoding, Cookie',
+      '*',
+      'X-Member',
+    ]) {
+      render = () => html('<p>for you</p>', { vary })
+      const path = `/vary-${encodeURIComponent(vary)}`
+      expect((await get(path))?.headers.get('x-page-cache'), vary).not.toBe('HIT')
+      expect((await get(path))?.headers.get('x-page-cache') ?? 'none', vary).not.toBe('HIT')
+    }
+    expect(pageStore().stats().pages).toBe(0)
+    // How a page is packed, and the router's own requests, don't make it someone's.
+    render = () =>
+      html('<p>for all</p>', {
+        vary: 'RSC, Next-Router-State-Tree, Next-Router-Prefetch, Next-Router-Segment-Prefetch, Accept-Encoding',
+      })
+    await get('/shared')
+    expect((await get('/shared'))?.headers.get('x-page-cache')).toBe('HIT')
   })
 
   it('keeps what a page says it shows, and forgets the page by it', async () => {
@@ -298,7 +370,6 @@ describe('the page cache’s proxy', () => {
     for (const name of ['if-none-match', 'if-modified-since', 'range', 'if-range']) {
       expect(sent.get(name), name).toBeNull()
     }
-    expect(sent.get('accept-language')).toBe('it')
     expect((await get('/blog'))?.headers.get('x-page-cache')).toBe('HIT')
   })
 

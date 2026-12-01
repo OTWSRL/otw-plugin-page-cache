@@ -43,8 +43,9 @@ A request is answered from the cache only when all of this holds:
   cache doesn't know means the visitor is someone, and they go to the site.
 - It isn't a preview, and not a path under **Never cache**.
 
-And a page is stored only when the site answered `200` with HTML and set no cookie. Redirects,
-errors and "not found" pages are never stored. The cache asks the site once about such an
+And a page is stored only when the site answered `200` with HTML, set no cookie, and didn't say
+(with `Vary`) that the page differs by something of its visitor's. Redirects, errors and "not
+found" pages are never stored. The cache asks the site once about such an
 address and then leaves it to the site for a minute, or until something is published.
 
 A page is kept for the host it was asked on, `X-Forwarded-Host` and `-Proto` included: a page
@@ -128,8 +129,9 @@ who have it still get cached pages:
 cms.services.get('pageCache').ignoreCookie('shop_cart')
 ```
 
-Cached pages are rendered without any cookie, so nothing of one visitor's reaches another: what
-the cookie stands for, such as a cart's count, is for the browser to fill in.
+Cached pages are rendered with nothing of a visitor's request, so nothing of one visitor's
+reaches another: no cookie, and no header either. What a cookie stands for, such as a cart's
+count, is for the browser to fill in.
 
 ## Limits
 
@@ -140,9 +142,11 @@ the cookie stands for, such as a cart's count, is for the browser to fill in.
   **CDN cache time** and let the host's CDN hold pages instead.
 - Responses carry `x-page-cache: HIT`, `MISS` or `BYPASS`, and `age`, to see what happened. One
   without the header never went through the cache.
-- **A site should answer the same page to every visitor.** The cache asks the site for a page
-  without the visitor's cookies, but with their `User-Agent` and `Accept-Language`: a template
-  that goes by those shows everyone what the first visitor got.
+- **A kept page is the same for every visitor.** The cache asks the site for a page with nothing
+  of the visitor's request: no cookies, and not their `User-Agent`, `Accept-Language`, address
+  or any header of your own. A template that goes by those renders, for the cache, as it does
+  for a visitor who sends none. Put what makes a page differ in its address (`/de/…`), or
+  answer with `Vary` naming the header, and the page is rendered for each visitor instead.
 
 ## What it costs a site
 
